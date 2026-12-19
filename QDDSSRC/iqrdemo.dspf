@@ -1,0 +1,111 @@
+     A* --------------------------------------------------------------------
+     A* IQRDEMO - QR code demo display file
+     A*
+     A* Shows a QR code on the right and the input on the left.
+     A* The QR area is filled by service program IQRSRV (qrRender5250)
+     A* with blanks and 5250 attribute bytes (x'20' normal, x'23' white
+     A* reverse image); one QR module = 2 screen cells.
+     A*
+     A* Display sizes: 27x132 (*DS4, primary), 24x80 (*DS3)
+     A*
+     A* Record formats:
+     A*   DEMO132  27x132: QR code in field QRC132, CNTFLD(67) = 27 lines
+     A*   DEMO80   24x80:  QR code in field QRC80,  CNTFLD(51) = 23 lines,
+     A*                    last screen line stays empty
+     A*   Both formats contain the same input/output fields:
+     A*     QRTEXT    96 B  text to encode, DEMO132: CNTFLD(48) = 2 lines
+     A*                     of 48, DEMO80: CNTFLD(24) = 4 lines of 24
+     A*     ECC        1 B  error correction level L, M, Q, H
+     A*     BOOST      1 B  raise ECC level if data fits (Y/N)
+     A*     VERTXT, ECCTXT, MASKTXT, MODETXT, USEDTXT  12 O  QR info
+     A*     MSG       60 O  error message, last screen line
+     A*
+     A* Indicators (INDARA):
+     A*   03  F3   Exit
+     A*   05  F5   Reset input
+     A*   06  F6   Toggle QR version 1 / 2 (DEMO132 only)
+     A*   12  F12  Cancel
+     A*
+     A* Compile: QCLSRC/iqrbuild.clle (copies this file into a source
+     A*          member in QTEMP and runs CRTDSPF)
+     A* --------------------------------------------------------------------
+     A                                      DSPSIZ(27 132 *DS4 -
+     A                                             24 80 *DS3)
+     A                                      INDARA
+     A                                      PRINT
+     A                                      CA03(03 'Exit')
+     A                                      CF05(05 'Reset')
+     A                                      CA12(12 'Cancel')
+     A* --------------------------------------------------------------------
+     A* DEMO132: 27x132 screen, QR version 1 or 2
+     A* --------------------------------------------------------------------
+     A          R DEMO132
+     A                                      CF06(06 'QR version')
+     A                                  1  2'QR Code Generator'
+     A                                      COLOR(WHT)
+     A            QRC132      1809A  B  1 65CNTFLD(67)
+     A                                      DSPATR(PR)
+     A                                  4  2'Text to encode:'
+     A            QRTEXT        96A  B  5  2CNTFLD(48)
+     A                                      CHECK(LC)
+     A                                 10  2'Error correction:'
+     A            ECC            1A  B    +1VALUES('L' 'M' 'Q' 'H')
+     A                                      CHECK(ER)
+     A                                 11  2'L=7% M=15% Q=25% H=30%'
+     A                                      COLOR(BLU)
+     A                                 12  2'Boost ECC (Y/N) :'
+     A            BOOST          1A  B    +1VALUES('Y' 'N')
+     A                                      CHECK(ER)
+     A                                 14  2'Version  :'
+     A            VERTXT        12A  O    +1
+     A                                 15  2'ECC used :'
+     A            ECCTXT        12A  O    +1
+     A                                 16  2'Mask     :'
+     A            MASKTXT       12A  O    +1
+     A                                 17  2'Mode     :'
+     A            MODETXT       12A  O    +1
+     A                                 18  2'Used     :'
+     A            USEDTXT       12A  O    +1
+     A                                 26  2'F3=Exit'
+     A                                      COLOR(BLU)
+     A                                    +2'F5=Reset'
+     A                                      COLOR(BLU)
+     A                                    +2'F6=Version 1/2'
+     A                                      COLOR(BLU)
+     A                                    +2'F12=Cancel'
+     A                                      COLOR(BLU)
+     A            MSG           60A  O 27  2COLOR(RED)
+     A* --------------------------------------------------------------------
+     A* DEMO80: 24x80 screen, QR version 1 only
+     A* --------------------------------------------------------------------
+     A          R DEMO80
+     A                                  1  2'QR Code Generator'
+     A                                      COLOR(WHT)
+     A            QRC80       1173A  B  1 29CNTFLD(51)
+     A                                      DSPATR(PR)
+     A                                  4  2'Text to encode:'
+     A            QRTEXT        96A  B  5  2CNTFLD(24)
+     A                                      CHECK(LC)
+     A                                 10  2'Error correction:'
+     A            ECC            1A  B    +1VALUES('L' 'M' 'Q' 'H')
+     A                                      CHECK(ER)
+     A                                 11  2'L=7% M=15% Q=25% H=30%'
+     A                                      COLOR(BLU)
+     A                                 12  2'Boost ECC (Y/N) :'
+     A            BOOST          1A  B    +1VALUES('Y' 'N')
+     A                                      CHECK(ER)
+     A                                 14  2'Version  :'
+     A            VERTXT        12A  O    +1
+     A                                 15  2'ECC used :'
+     A            ECCTXT        12A  O    +1
+     A                                 16  2'Mask     :'
+     A            MASKTXT       12A  O    +1
+     A                                 17  2'Mode     :'
+     A            MODETXT       12A  O    +1
+     A                                 18  2'Used     :'
+     A            USEDTXT       12A  O    +1
+     A                                 23  2'F3=Exit'
+     A                                      COLOR(BLU)
+     A                                    +2'F5=Reset'
+     A                                      COLOR(BLU)
+     A            MSG           60A  O 24  2COLOR(RED)

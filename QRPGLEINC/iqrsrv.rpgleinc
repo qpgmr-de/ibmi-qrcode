@@ -1,0 +1,159 @@
+**free
+///
+// IQRSRV - QR code encoder and 5250 renderer: public interface
+//
+// Constants, templates and prototypes of service program IQRSRV.
+//
+// Usage:
+//   /copy iqrsrv.rpgleinc
+//   compile with INCDIR('<project directory>/QRPGLEINC')
+//   bind with service program IQRSRV
+//
+// @version 1.0
+// @date    2026-12-19
+///
+
+/if defined(IQRSRV_H)
+/eof
+/endif
+/define IQRSRV_H
+
+//------------------------------------------------------------------
+// Return codes
+//------------------------------------------------------------------
+dcl-c #QR_OK            0;
+dcl-c #QR_ERR_TOO_LONG  1;   // text does not fit the largest allowed version
+dcl-c #QR_ERR_AREA      2;   // screen area too small for the requested version
+dcl-c #QR_ERR_PARM      3;   // invalid parameter (ECC level, version, area)
+
+//------------------------------------------------------------------
+// Encoded QR symbol
+// modules holds size x size characters, row by row:
+// '1' = dark module, '0' = light module
+//------------------------------------------------------------------
+dcl-ds qrSymbol_t qualified template;
+  version  int(10);
+  size     int(10);
+  ecc      char(1);
+  mask     int(10);
+  modules  char(31329);          // 177 x 177 = version 40
+end-ds;
+
+//------------------------------------------------------------------
+// Information about an encode / render call
+//------------------------------------------------------------------
+dcl-ds qrInfo_t qualified template;
+  version      int(10);          // version used (0 = none)
+  size         int(10);          // modules per side
+  eccRequested char(1);          // ECC level requested
+  ecc          char(1);          // ECC level used (higher if boosted)
+  mask         int(10);          // mask pattern 0-7
+  mode         varchar(12);      // Numeric, Alphanumeric, Byte, None
+  unit         varchar(6);       // digits, chars, bytes
+  dataLength   int(10);          // data length in units of the mode
+  capacity     int(10);          // max length in this mode at maxVersion
+  maxVersion   int(10);          // largest version allowed for this call
+  message      varchar(80);      // error text if return code <> #QR_OK
+end-ds;
+
+///
+// Encode text into a QR code symbol
+//
+// The smallest version between minVersion and maxVersion that holds
+// the text is used. The mode (numeric, alphanumeric, byte) is chosen
+// from the content; byte mode data is converted to UTF-8.
+//
+// @param text       Text to encode (job CCSID)
+// @param ecc        Error correction level L, M, Q or H
+// @param minVersion Smallest version to use (1-40)
+// @param maxVersion Largest version to use (1-40)
+// @param boostEcc   *on = raise the ECC level if the data still fits
+// @param symbol     Returned symbol
+// @param info       Returned information
+// @return #QR_OK, #QR_ERR_TOO_LONG or #QR_ERR_PARM
+///
+dcl-pr qrEncode int(10) extproc(*dclcase);
+  text       varchar(8000) const;
+  ecc        char(1) const;
+  minVersion int(10) const;
+  maxVersion int(10) const;
+  boostEcc   ind const;
+  symbol     likeds(qrSymbol_t);
+  info       likeds(qrInfo_t);
+end-pr;
+
+///
+// Check if a module of a symbol is dark
+//
+// @param symbol Symbol returned by qrEncode
+// @param x      Column 0 to size-1
+// @param y      Row 0 to size-1
+// @return *on = dark, *off = light or outside the symbol
+///
+dcl-pr qrIsDark ind extproc(*dclcase);
+  symbol likeds(qrSymbol_t) const;
+  x      int(10) const;
+  y      int(10) const;
+end-pr;
+
+///
+// Largest QR version that fits into a 5250 screen area
+//
+// One module needs 2 cells. Required: a light border of one module
+// on every side plus one cell for the leading attribute byte.
+//
+// @param rows  Number of screen rows of the area
+// @param width Number of cells per row of the area
+// @return Version 1-40, 0 if not even version 1 fits
+///
+dcl-pr qrMaxVersion5250 int(10) extproc(*dclcase);
+  rows  int(10) const;
+  width int(10) const;
+end-pr;
+
+///
+// Encode text and render it into a 5250 screen area
+//
+// The area is a contiguous buffer of rows x width bytes, either a data
+// structure over consecutive row fields or one CNTFLD(width) field.
+// On error the area is filled with blanks.
+//
+// @param text     Text to encode (job CCSID)
+// @param ecc      Error correction level L, M, Q or H
+// @param boostEcc *on = raise the ECC level if the data still fits
+// @param version  QR version to use, 0 = smallest that fits
+// @param area     Screen area to fill
+// @param rows     Number of rows of the area
+// @param width    Number of cells per row (max 999)
+// @param info     Returned information
+// @return #QR_OK, #QR_ERR_TOO_LONG, #QR_ERR_AREA or #QR_ERR_PARM
+///
+dcl-pr qrRender5250 int(10) extproc(*dclcase);
+  text     varchar(8000) const;
+  ecc      char(1) const;
+  boostEcc ind const;
+  version  int(10) const;
+  area     char(32767) options(*varsize);
+  rows     int(10) const;
+  width    int(10) const;
+  info     likeds(qrInfo_t);
+end-pr;
+
+///
+// Render an encoded symbol into a 5250 screen area
+//
+// The symbol is centered in the area. Light modules are reverse image
+// blanks, dark modules normal blanks.
+//
+// @param symbol Symbol returned by qrEncode
+// @param area   Screen area to fill (rows x width bytes)
+// @param rows   Number of rows of the area
+// @param width  Number of cells per row (max 999)
+// @return #QR_OK or #QR_ERR_AREA
+///
+dcl-pr qrRenderSymbol5250 int(10) extproc(*dclcase);
+  symbol likeds(qrSymbol_t) const;
+  area   char(32767) options(*varsize);
+  rows   int(10) const;
+  width  int(10) const;
+end-pr;

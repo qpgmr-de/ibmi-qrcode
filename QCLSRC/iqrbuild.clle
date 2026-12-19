@@ -1,0 +1,129 @@
+/*-------------------------------------------------------------------*/
+/* IQRBUILD - Build QR code encoder, demo and unit tests             */
+/*                                                                   */
+/* Creates in library &LIB:                                          */
+/*   IQRSRV   *SRVPGM  QR code encoder and 5250 renderer             */
+/*   IQRDEMO  *FILE    demo display file                             */
+/*   IQRDEMO  *PGM     demo program                                  */
+/*   IQRUNIT  *SRVPGM  iRPGUnit test suite (only if &RULIB given)    */
+/*                                                                   */
+/* Parameters:                                                       */
+/*   &LIB    Target library                                          */
+/*   &RULIB  Optional: library of iRPGUnit. If omitted, the unit     */
+/*           tests are not built.                                    */
+/*                                                                   */
+/* All source paths are relative: run it from the project directory. */
+/*                                                                   */
+/*   CHGCURDIR  DIR('/home/me/iqr')                                  */
+/*   CRTBNDCL   PGM(MYLIB/IQRBUILD)                                  */
+/*              SRCSTMF('QCLSRC/iqrbuild.clle')                      */
+/*   CALL       PGM(MYLIB/IQRBUILD) PARM(MYLIB)                      */
+/*   CALL       PGM(MYLIB/IQRBUILD) PARM(MYLIB RPGUNIT)              */
+/*                                                                   */
+/* The display file source is copied into a source file in QTEMP,    */
+/* as CRTDSPF cannot compile stream files. RUCRTRPG is run through   */
+/* QCMDEXC, so this program also compiles without iRPGUnit.          */
+/* Compile messages are in the job log and the compile listings.     */
+/*                                                                   */
+/* @version 1.1                                                      */
+/* @date    2026-12-19                                               */
+/*-------------------------------------------------------------------*/
+             PGM        PARM(&LIB &RULIB)
+
+             DCL        VAR(&LIB)     TYPE(*CHAR) LEN(10)
+             DCL        VAR(&RULIB)   TYPE(*CHAR) LEN(10)
+             DCL        VAR(&TESTLIB) TYPE(*CHAR) LEN(10)
+             DCL        VAR(&STEP)    TYPE(*CHAR) LEN(40)
+             DCL        VAR(&CMD)     TYPE(*CHAR) LEN(512)
+
+             MONMSG     MSGID(CPF0000 RNS0000) EXEC(GOTO CMDLBL(ERROR))
+
+/* Optional parameter: iRPGUnit library */
+             CHGVAR     VAR(&TESTLIB) VALUE(&RULIB)
+             MONMSG     MSGID(MCH3601) EXEC(CHGVAR VAR(&TESTLIB) +
+                          VALUE(' '))
+
+/* Service program IQRSRV */
+             CHGVAR     VAR(&STEP) VALUE('CRTRPGMOD IQRSRV')
+             CRTRPGMOD  MODULE(&LIB/IQRSRV) +
+                          SRCSTMF('QRPGLESRC/iqrsrv.rpgle') +
+                          INCDIR('QRPGLEINC') DBGVIEW(*SOURCE) +
+                          TGTCCSID(*JOB) REPLACE(*YES)
+
+             CHGVAR     VAR(&STEP) VALUE('CRTSRVPGM IQRSRV')
+             CRTSRVPGM  SRVPGM(&LIB/IQRSRV) MODULE(&LIB/IQRSRV) +
+                          EXPORT(*SRCFILE) +
+                          SRCSTMF('QSRVSRC/iqrsrv.bnd') +
+                          TEXT('QR code encoder and 5250 renderer') +
+                          REPLACE(*YES)
+
+/* Display file IQRDEMO (via a source member in QTEMP) */
+             CHGVAR     VAR(&STEP) VALUE('CRTDSPF IQRDEMO')
+             CRTSRCPF   FILE(QTEMP/QDDSSRC) RCDLEN(112)
+             MONMSG     MSGID(CPF7302)
+             CPYFRMSTMF FROMSTMF('QDDSSRC/iqrdemo.dspf') +
+                          TOMBR('/QSYS.LIB/QTEMP.LIB/QDDSSRC.FILE/+
+                          IQRDEMO.MBR') MBROPT(*REPLACE)
+             CHGPFM     FILE(QTEMP/QDDSSRC) MBR(IQRDEMO) +
+                          SRCTYPE(DSPF)
+             CRTDSPF    FILE(&LIB/IQRDEMO) SRCFILE(QTEMP/QDDSSRC) +
+                          SRCMBR(IQRDEMO) +
+                          TEXT('QR code demo display file') +
+                          REPLACE(*YES)
+
+/* Demo program IQRDEMO */
+             CHGVAR     VAR(&STEP) VALUE('CRTRPGMOD IQRDEMO')
+             CRTRPGMOD  MODULE(&LIB/IQRDEMO) +
+                          SRCSTMF('QRPGLESRC/iqrdemo.rpgle') +
+                          INCDIR('QRPGLEINC') DBGVIEW(*SOURCE) +
+                          TGTCCSID(*JOB) REPLACE(*YES)
+
+             CHGVAR     VAR(&STEP) VALUE('CRTPGM IQRDEMO')
+             CRTPGM     PGM(&LIB/IQRDEMO) MODULE(&LIB/IQRDEMO) +
+                          BNDSRVPGM((&LIB/IQRSRV)) ACTGRP(*NEW) +
+                          TEXT('QR code demo') REPLACE(*YES)
+
+/* Modules are no longer needed */
+             DLTMOD     MODULE(&LIB/IQRSRV)
+             MONMSG     MSGID(CPF0000)
+             DLTMOD     MODULE(&LIB/IQRDEMO)
+             MONMSG     MSGID(CPF0000)
+
+/* iRPGUnit test suite IQRUNIT */
+             IF         COND(&TESTLIB *EQ ' ') THEN(DO)
+               SNDPGMMSG  MSGID(CPF9898) MSGF(QCPFMSG) +
+                            MSGDTA('IQRBUILD: no iRPGUnit library +
+                            given, unit tests not built') +
+                            MSGTYPE(*INFO)
+               GOTO       CMDLBL(DONE)
+             ENDDO
+
+             CHGVAR     VAR(&STEP) VALUE('RUCRTRPG IQRUNIT')
+             ADDLIBLE   LIB(&TESTLIB) POSITION(*LAST)
+             MONMSG     MSGID(CPF2103)
+
+             /* Remove a IQRUNIT *PGM of the old, non-iRPGUnit tests */
+             DLTPGM     PGM(&LIB/IQRUNIT)
+             MONMSG     MSGID(CPF0000)
+
+             CHGVAR     VAR(&CMD) VALUE('RUCRTRPG TSTPGM(' *TCAT +
+                          &LIB *TCAT '/IQRUNIT) +
+                          SRCSTMF(''QRPGUNIT/iqrunit.rpgle'') +
+                          INCDIR(''QRPGLEINC'') BNDSRVPGM((' *TCAT +
+                          &LIB *TCAT '/IQRSRV)) DBGVIEW(*SOURCE) +
+                          TGTCCSID(*JOB) TEXT(''IQRSRV unit +
+                          tests'')')
+             CALL       PGM(QCMDEXC) PARM(&CMD 512)
+
+ DONE:       SNDPGMMSG  MSGID(CPF9898) MSGF(QCPFMSG) +
+                          MSGDTA('IQRBUILD: all objects created in +
+                          library' *BCAT &LIB) MSGTYPE(*COMP)
+             RETURN
+
+/* Error: report the failed step */
+ ERROR:      SNDPGMMSG  MSGID(CPF9898) MSGF(QCPFMSG) +
+                          MSGDTA('IQRBUILD failed at step' *BCAT +
+                          &STEP *TCAT '. See job log and compile +
+                          listing.') MSGTYPE(*ESCAPE)
+
+             ENDPGM

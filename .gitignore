@@ -1,0 +1,7 @@
+# Compile listings and build output
+*.lst
+*.out
+
+# macOS / editors
+.DS_Store
+.vscode/settings.json

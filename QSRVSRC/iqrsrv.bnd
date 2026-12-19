@@ -1,0 +1,9 @@
+/* IQRSRV - binder source                                         */
+/* Add new exports at the end only; keep the signature.             */
+STRPGMEXP PGMLVL(*CURRENT) SIGNATURE('IQRSRV V1')
+  EXPORT SYMBOL("qrEncode")
+  EXPORT SYMBOL("qrIsDark")
+  EXPORT SYMBOL("qrMaxVersion5250")
+  EXPORT SYMBOL("qrRender5250")
+  EXPORT SYMBOL("qrRenderSymbol5250")
+ENDPGMEXP
