@@ -113,6 +113,39 @@ ADDLIBLE MYLIB
 CALL IQRDEMO
 ```
 
+The 24×80 layout with the default text. This is a text mock-up of the screen,
+but the QR code is the real symbol from IQRSRV (`██` = one dark module = two
+screen cells):
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────┐
+│ QR Code Generator                                                              │
+│                                 ██████████████    ████  ██  ██████████████     │
+│                                 ██          ██    ██  ████  ██          ██     │
+│ Text to encode:                 ██  ██████  ██  ██    ██    ██  ██████  ██     │
+│ HTTPS://PUB400.COM______        ██  ██████  ██  ██  ██      ██  ██████  ██     │
+│ ________________________        ██  ██████  ██  ██      ██  ██  ██████  ██     │
+│ ________________________        ██          ██  ██  ████    ██          ██     │
+│ ________________________        ██████████████  ██  ██  ██  ██████████████     │
+│                                                 ██████                         │
+│ Error correction: L             ██  ██████████    ██████    ██████████         │
+│ L=7% M=15% Q=25% H=30%                    ██  ██  ████  ██████  ██      ██     │
+│ Boost ECC (Y/N) : Y             ████  ████  ████  ████  ██  ████        ██     │
+│                                 ██  ██████      ██████  ████    ████████       │
+│ Version  : 1 (21x21)            ██  ████    ██          ██  ████               │
+│ ECC used : M (15%) +                            ██████        ██  ████████     │
+│ Mask     : 2                    ██████████████      ████      ████████         │
+│ Mode     : Alphanumeric         ██          ██  ████    ██    ██  ██████       │
+│ Used     : 18/25 chars          ██  ██████  ██  ██  ██████          ██  ██     │
+│                                 ██  ██████  ██  ██      ██        ████         │
+│                                 ██  ██████  ██  ████  ████████  ██             │
+│                                 ██          ██        ██    ██      ██  ██     │
+│                                 ██████████████  ██    ████████  ████           │
+│ F3=Exit  F5=Reset                                                              │
+│                                                                                │
+└────────────────────────────────────────────────────────────────────────────────┘
+```
+
 Type a text on the left; the QR code on the right is updated with Enter.
 Changing the error correction level or the boost option updates it right
 away.
