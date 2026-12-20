@@ -1,6 +1,6 @@
 **free
 ///
-// IQRSRV - QR code encoder and 5250 renderer
+// IQRSRV - QR code encoder, 5250, PNG and SVG renderer
 //
 // Encodes text into a QR code symbol (ISO/IEC 18004, model 2,
 // versions 1-40, numeric, alphanumeric and byte mode) and renders it
@@ -15,6 +15,13 @@
 //   The render area is a contiguous buffer of rows x width bytes:
 //   a data structure over consecutive row fields or one CNTFLD field.
 //
+// PNG: 1 bit grayscale, not compressed (zlib with deflate stored
+//   blocks), so no compression library is needed.
+// SVG: one white rectangle and one black path (UTF-8 text).
+// SQL: the functions iqrRenderPNG and iqrRenderSVG (QSQLSRC) call
+//   qrRenderPNG_SQL and qrRenderSVG_SQL. THREAD(*SERIALIZE) protects
+//   the global work storage if SQL runs them in several threads.
+//
 // Text is passed in the job CCSID; byte mode data is converted to UTF-8.
 //
 // The encoding steps (segment encoding, Reed-Solomon, module placement,
@@ -25,11 +32,12 @@
 // Build: CALL IQRBUILD PARM(<library>) from the project directory,
 //        see QCLSRC/iqrbuild.clle and README.md
 //
-// @version 1.0
-// @date    2026-12-19
+// @version 1.1
+// @date    2026-12-20
 ///
 
-ctl-opt nomain option(*srcstmt:*nodebugio) ccsid(*char:*jobrun);
+ctl-opt nomain option(*srcstmt:*nodebugio) ccsid(*char:*jobrun)
+        thread(*serialize);
 
 /copy iqrsrv.rpgleinc
 
@@ -48,6 +56,19 @@ dcl-c #MODE_BYTE       4;
 
 dcl-c #ATTR_DARK       x'20';    // normal
 dcl-c #ATTR_LIGHT      x'23';    // white, reverse image
+
+// PNG (chunk names and signature are ASCII bytes)
+dcl-c #PNG_SIGNATURE   x'89504E470D0A1A0A';
+dcl-c #PNG_IHDR        x'49484452';
+dcl-c #PNG_IDAT        x'49444154';
+dcl-c #PNG_IEND        x'49454E44';
+dcl-c #PNG_GRAY_1BIT   x'0100000000';  // depth 1, gray, no interlace
+dcl-c #ZLIB_HEADER     x'7801';        // deflate, 32K window, no dict
+dcl-c #MAX_PNG_ROW     1733;      // filter byte + (277 * 50 + 7) / 8
+dcl-c #MAX_STORED      65535;     // max bytes of a stored block
+dcl-c #ADLER_MOD       65521;
+dcl-c #CRC_POLY        3988292384;   // x'EDB88320', reversed
+dcl-c #CRC_ALL_ONES    4294967295;   // x'FFFFFFFF'
 
 // Mask penalty weights
 dcl-c #PENALTY_N1      3;
@@ -78,6 +99,9 @@ end-ds;
 dcl-s gData        int(10) dim(#MAX_CODEWORDS);   // data codewords
 dcl-s gBitLen      int(10);                        // bits used in gData
 dcl-s gCodewords   int(10) dim(#MAX_CODEWORDS);   // data + ECC, interleaved
+
+dcl-s gCrcInit     ind inz(*off);
+dcl-s gCrcTable    uns(10) dim(256);              // CRC-32 per byte value
 
 
 //==================================================================
@@ -405,6 +429,287 @@ dcl-proc qrRenderSymbol5250 export;
 end-proc;
 
 
+///
+// Render an encoded symbol as a PNG image
+//
+// Layout: signature, IHDR, one IDAT chunk with a zlib stream of
+// stored deflate blocks (whole image rows per block), IEND.
+// Every image row starts with filter byte 0; a set bit is white.
+//
+// @param symbol    Symbol returned by qrEncode
+// @param scale     Pixels per module (1-50)
+// @param border    Light border in modules (0-50, the standard is 4)
+// @param png       Buffer for the PNG data
+// @param pngSize   Size of the buffer in bytes
+// @param pngLength Returned length of the PNG data; the required size
+//                  if the buffer is too small
+// @return #QR_OK, #QR_ERR_PARM or #QR_ERR_SIZE
+///
+dcl-proc qrRenderPNG export;
+  dcl-pi *n int(10);
+    symbol    likeds(qrSymbol_t) const;
+    scale     int(10) const;
+    border    int(10) const;
+    png       char(16773104) options(*varsize) ccsid(*hex);
+    pngSize   int(10) const;
+    pngLength int(10);
+  end-pi;
+
+  dcl-s line       char(#MAX_PNG_ROW);
+  dcl-s target     char(#MAX_PNG_ROW) based(pOut);
+  dcl-s pOut       pointer;
+  dcl-s pChunk     pointer;
+  dcl-s pixels     int(10);
+  dcl-s rowBytes   int(10);
+  dcl-s rowsPerBlk int(10);
+  dcl-s blocks     int(10);
+  dcl-s rowsLeft   int(10);
+  dcl-s rowsInBlk  int(10);
+  dcl-s blockLen   int(10);
+  dcl-s y          int(10);
+  dcl-s rep        int(10);
+  dcl-s adlerA     int(20) inz(1);
+  dcl-s adlerB     int(20) inz(0);
+
+  pngLength = 0;
+
+  if symbol.size < 21 or symbol.size > 177
+     or scale < 1 or scale > #QR_MAX_SCALE
+     or border < 0 or border > #QR_MAX_BORDER;
+    return #QR_ERR_PARM;
+  endif;
+
+  pixels = (symbol.size + 2 * border) * scale;
+  rowBytes = 1 + %div(pixels + 7: 8);
+  rowsPerBlk = %div(#MAX_STORED: rowBytes);
+  blocks = %div(pixels + rowsPerBlk - 1: rowsPerBlk);
+
+  // signature + IHDR (25) + IDAT header/CRC (12) + zlib + IEND (12)
+  pngLength = 8 + 25 + 12
+            + 2 + rowBytes * pixels + 5 * blocks + 4
+            + 12;
+  if pngLength > pngSize;
+    return #QR_ERR_SIZE;
+  endif;
+
+  pOut = %addr(png);
+  pOut = prPutBytes(pOut: #PNG_SIGNATURE);
+
+  // IHDR: width, height, bit depth 1, grayscale
+  pOut = prPutUns32(pOut: 13);
+  pChunk = pOut;
+  pOut = prPutBytes(pOut: #PNG_IHDR);
+  pOut = prPutUns32(pOut: pixels);
+  pOut = prPutUns32(pOut: pixels);
+  pOut = prPutBytes(pOut: #PNG_GRAY_1BIT);
+  pOut = prPutUns32(pOut: prCrc32(pChunk: pOut - pChunk));
+
+  // IDAT: zlib header, stored blocks, Adler-32 of the image rows
+  pOut = prPutUns32(pOut: 2 + rowBytes * pixels + 5 * blocks + 4);
+  pChunk = pOut;
+  pOut = prPutBytes(pOut: #PNG_IDAT);
+  pOut = prPutBytes(pOut: #ZLIB_HEADER);
+
+  rowsLeft = pixels;
+  for y = -border to symbol.size + border - 1;
+    prPngLine(symbol: y: scale: border: line);
+    for rep = 1 to scale;
+      if rowsInBlk = 0;
+        rowsInBlk = %min(rowsPerBlk: rowsLeft);
+        blockLen = rowsInBlk * rowBytes;
+        if rowsInBlk = rowsLeft;
+          pOut = prPutBytes(pOut: x'01');      // last block
+        else;
+          pOut = prPutBytes(pOut: x'00');
+        endif;
+        pOut = prPutUns16LE(pOut: blockLen);
+        pOut = prPutUns16LE(pOut: #MAX_STORED - blockLen);
+      endif;
+      %subst(target: 1: rowBytes) = %subst(line: 1: rowBytes);
+      pOut += rowBytes;
+      prAdler32(%addr(line): rowBytes: adlerA: adlerB);
+      rowsInBlk -= 1;
+      rowsLeft -= 1;
+    endfor;
+  endfor;
+
+  pOut = prPutUns32(pOut: adlerB * 65536 + adlerA);
+  pOut = prPutUns32(pOut: prCrc32(pChunk: pOut - pChunk));
+
+  // IEND
+  pOut = prPutUns32(pOut: 0);
+  pChunk = pOut;
+  pOut = prPutBytes(pOut: #PNG_IEND);
+  pOut = prPutUns32(pOut: prCrc32(pChunk: pOut - pChunk));
+
+  return #QR_OK;
+end-proc;
+
+
+///
+// Render an encoded symbol as an SVG image
+//
+// The viewBox uses module units, so every dark run is a path segment
+// "M<x> <y>h<length>v1h-<length>z". The text is built in the job
+// CCSID (invariant characters only) and converted to UTF-8 on return.
+//
+// @param symbol Symbol returned by qrEncode
+// @param scale  Pixels per module for width and height (1-50)
+// @param border Light border in modules (0-50, the standard is 4)
+// @return SVG text, empty if a parameter is invalid
+///
+dcl-proc qrRenderSVG export;
+  dcl-pi *n varchar(#QR_SVG_MAX) ccsid(1208);
+    symbol likeds(qrSymbol_t) const;
+    scale  int(10) const;
+    border int(10) const;
+  end-pi;
+
+  dcl-s svg    varchar(#QR_SVG_MAX);
+  dcl-s n      varchar(4);
+  dcl-s pixels varchar(6);
+  dcl-s x      int(10);
+  dcl-s y      int(10);
+  dcl-s start  int(10);
+  dcl-s runLen varchar(4);
+
+  if symbol.size < 21 or symbol.size > 177
+     or scale < 1 or scale > #QR_MAX_SCALE
+     or border < 0 or border > #QR_MAX_BORDER;
+    return '';
+  endif;
+
+  n = %char(symbol.size + 2 * border);
+  pixels = %char((symbol.size + 2 * border) * scale);
+
+  svg = '<svg xmlns="http://www.w3.org/2000/svg" version="1.1"'
+      + ' width="' + pixels + '" height="' + pixels + '"'
+      + ' viewBox="0 0 ' + n + ' ' + n + '"'
+      + ' shape-rendering="crispEdges">'
+      + '<rect width="' + n + '" height="' + n + '" fill="white"/>'
+      + '<path fill="black" d="';
+
+  for y = 0 to symbol.size - 1;
+    x = 0;
+    dow x < symbol.size;
+      if qrIsDark(symbol: x: y);
+        start = x;
+        dow qrIsDark(symbol: x: y);
+          x += 1;
+        enddo;
+        runLen = %char(x - start);
+        svg += 'M' + %char(start + border) + ' ' + %char(y + border)
+             + 'h' + runLen + 'v1h-' + runLen + 'z';
+      else;
+        x += 1;
+      endif;
+    enddo;
+  endfor;
+
+  svg += '"/></svg>';
+
+  return svg;
+end-proc;
+
+
+///
+// SQL function iqrRenderPNG: encode text and render it as PNG
+//
+// @param text      Text to encode
+// @param ecc       Error correction level L, M, Q or H
+// @param scale     Pixels per module (1-50)
+// @param border    Light border in modules (0-50)
+// @param png       Returned BLOB
+// @param textInd   Null indicator of text
+// @param eccInd    Null indicator of ecc
+// @param scaleInd  Null indicator of scale
+// @param borderInd Null indicator of border
+// @param pngInd    Returned null indicator of the result, -1 = NULL
+// @param sqlState  SQLSTATE, not changed
+///
+dcl-proc qrRenderPNG_SQL export;
+  dcl-pi *n;
+    text      varchar(4000) const;
+    ecc       char(1) const;
+    scale     int(10) const;
+    border    int(10) const;
+    png       likeds(qrPngBlob_t);
+    textInd   int(5) const;
+    eccInd    int(5) const;
+    scaleInd  int(5) const;
+    borderInd int(5) const;
+    pngInd    int(5);
+    sqlState  char(5);
+  end-pi;
+
+  dcl-ds symbol likeds(qrSymbol_t);
+  dcl-ds info   likeds(qrInfo_t);
+  dcl-s length int(10);
+
+  pngInd = -1;
+  png.length = 0;
+
+  if qrEncode(text: ecc: 1: 40: *on: symbol: info) <> #QR_OK;
+    return;
+  endif;
+
+  if qrRenderPNG(symbol: scale: border: png.data: %size(png.data): length)
+     <> #QR_OK;
+    return;
+  endif;
+
+  png.length = length;
+  pngInd = 0;
+end-proc;
+
+
+///
+// SQL function iqrRenderSVG: encode text and render it as SVG
+//
+// @param text      Text to encode
+// @param ecc       Error correction level L, M, Q or H
+// @param scale     Pixels per module (1-50)
+// @param border    Light border in modules (0-50)
+// @param svg       Returned CLOB (4 byte length + data)
+// @param textInd   Null indicator of text
+// @param eccInd    Null indicator of ecc
+// @param scaleInd  Null indicator of scale
+// @param borderInd Null indicator of border
+// @param svgInd    Returned null indicator of the result, -1 = NULL
+// @param sqlState  SQLSTATE, not changed
+///
+dcl-proc qrRenderSVG_SQL export;
+  dcl-pi *n;
+    text      varchar(4000) const;
+    ecc       char(1) const;
+    scale     int(10) const;
+    border    int(10) const;
+    svg       varchar(#QR_SVG_MAX: 4) ccsid(1208);
+    textInd   int(5) const;
+    eccInd    int(5) const;
+    scaleInd  int(5) const;
+    borderInd int(5) const;
+    svgInd    int(5);
+    sqlState  char(5);
+  end-pi;
+
+  dcl-ds symbol likeds(qrSymbol_t);
+  dcl-ds info   likeds(qrInfo_t);
+
+  svgInd = -1;
+  svg = '';
+
+  if qrEncode(text: ecc: 1: 40: *on: symbol: info) <> #QR_OK;
+    return;
+  endif;
+
+  svg = qrRenderSVG(symbol: scale: border);
+  if %len(svg) > 0;
+    svgInd = 0;
+  endif;
+end-proc;
+
+
 //==================================================================
 // Internal procedures: 5250 rendering
 //==================================================================
@@ -455,6 +760,231 @@ dcl-proc prRenderRow;
       %subst(row: cell - 1: 1) = #ATTR_LIGHT;
     endif;
   endfor;
+end-proc;
+
+
+//==================================================================
+// Internal procedures: PNG
+//==================================================================
+
+///
+// Build one image row of the PNG for a module row
+//
+// Byte 1 is filter type 0 (none), then 1 bit per pixel, a set bit is
+// white. Unused bits of the last byte are 0.
+//
+// @param symbol Symbol to render
+// @param y      Module row, outside 0..size-1 = border
+// @param scale  Pixels per module
+// @param border Border in modules
+// @param line   Returned image row
+///
+dcl-proc prPngLine;
+  dcl-pi *n;
+    symbol likeds(qrSymbol_t) const;
+    y      int(10) const;
+    scale  int(10) const;
+    border int(10) const;
+    line   char(#MAX_PNG_ROW);
+  end-pi;
+
+  dcl-ds byte;
+    byteChar  char(1);
+    byteValue uns(3) overlay(byteChar);
+  end-ds;
+  dcl-s pos   int(10) inz(1);
+  dcl-s bits  int(10);
+  dcl-s value int(10);
+  dcl-s light ind;
+  dcl-s x     int(10);
+  dcl-s k     int(10);
+
+  %subst(line: 1: 1) = x'00';
+
+  for x = -border to symbol.size + border - 1;
+    light = not qrIsDark(symbol: x: y);
+    for k = 1 to scale;
+      value *= 2;
+      if light;
+        value += 1;
+      endif;
+      bits += 1;
+      if bits = 8;
+        pos += 1;
+        byteValue = value;
+        %subst(line: pos: 1) = byteChar;
+        value = 0;
+        bits = 0;
+      endif;
+    endfor;
+  endfor;
+
+  if bits > 0;
+    for k = bits + 1 to 8;
+      value *= 2;
+    endfor;
+    pos += 1;
+    byteValue = value;
+    %subst(line: pos: 1) = byteChar;
+  endif;
+end-proc;
+
+
+///
+// Copy bytes to an output position
+//
+// @param pOut Output position
+// @param data Bytes to copy
+// @return Position after the copied bytes
+///
+dcl-proc prPutBytes;
+  dcl-pi *n pointer;
+    pOut pointer value;
+    data varchar(16) const;
+  end-pi;
+
+  dcl-s target char(16) based(pOut);
+
+  %subst(target: 1: %len(data)) = data;
+  return pOut + %len(data);
+end-proc;
+
+
+///
+// Write a 32 bit unsigned integer, big endian
+//
+// @param pOut  Output position
+// @param value Value to write
+// @return Position after the 4 bytes
+///
+dcl-proc prPutUns32;
+  dcl-pi *n pointer;
+    pOut  pointer value;
+    value uns(10) value;
+  end-pi;
+
+  dcl-ds number;
+    numValue uns(10);
+    numChar  char(4) overlay(numValue);
+  end-ds;
+  dcl-s target char(4) based(pOut);
+
+  numValue = value;            // IBM i stores integers big endian
+  target = numChar;
+  return pOut + 4;
+end-proc;
+
+
+///
+// Write a 16 bit unsigned integer, little endian (deflate)
+//
+// @param pOut  Output position
+// @param value Value 0-65535
+// @return Position after the 2 bytes
+///
+dcl-proc prPutUns16LE;
+  dcl-pi *n pointer;
+    pOut  pointer value;
+    value uns(5) value;
+  end-pi;
+
+  dcl-ds number;
+    numValue uns(5);
+    numHigh  char(1) overlay(numValue);
+    numLow   char(1) overlay(numValue: 2);
+  end-ds;
+  dcl-s target char(2) based(pOut);
+
+  numValue = value;
+  target = numLow + numHigh;
+  return pOut + 2;
+end-proc;
+
+
+///
+// Compute the CRC-32 of a PNG chunk (ISO 3309, as zlib crc32)
+//
+// @param pData  Start of the chunk type
+// @param length Bytes of chunk type and data
+// @return CRC-32
+///
+dcl-proc prCrc32;
+  dcl-pi *n uns(10);
+    pData  pointer value;
+    length int(10) value;
+  end-pi;
+
+  dcl-ds byte;
+    byteChar  char(1);
+    byteValue uns(3) overlay(byteChar);
+  end-ds;
+  dcl-s data char(1) based(pData);
+  dcl-s poly uns(10) inz(#CRC_POLY);
+  dcl-s ones uns(10) inz(#CRC_ALL_ONES);
+  dcl-s crc  uns(10) inz(#CRC_ALL_ONES);
+  dcl-s c    uns(10);
+  dcl-s n    int(10);
+  dcl-s k    int(10);
+  dcl-s i    int(10);
+
+  if not gCrcInit;
+    for n = 0 to 255;
+      c = n;
+      for k = 1 to 8;
+        if %bitand(c: 1) = 1;
+          c = %bitxor(poly: %div(c: 2));
+        else;
+          c = %div(c: 2);
+        endif;
+      endfor;
+      gCrcTable(n + 1) = c;
+    endfor;
+    gCrcInit = *on;
+  endif;
+
+  for i = 1 to length;
+    byteChar = data;
+    crc = %bitxor(gCrcTable(%bitand(%bitxor(crc: byteValue): 255) + 1)
+                 : %div(crc: 256));
+    pData += 1;
+  endfor;
+
+  return %bitxor(crc: ones);
+end-proc;
+
+
+///
+// Add bytes to an Adler-32 checksum (zlib)
+//
+// @param pData  Start of the bytes
+// @param length Number of bytes (max 65535)
+// @param a      Running sum A, start with 1
+// @param b      Running sum B, start with 0
+///
+dcl-proc prAdler32;
+  dcl-pi *n;
+    pData  pointer value;
+    length int(10) const;
+    a      int(20);
+    b      int(20);
+  end-pi;
+
+  dcl-ds byte;
+    byteChar  char(1);
+    byteValue uns(3) overlay(byteChar);
+  end-ds;
+  dcl-s data char(1) based(pData);
+  dcl-s i    int(10);
+
+  for i = 1 to length;
+    byteChar = data;
+    a += byteValue;
+    b += a;
+    pData += 1;
+  endfor;
+
+  a = %rem(a: #ADLER_MOD);
+  b = %rem(b: #ADLER_MOD);
 end-proc;
 
 

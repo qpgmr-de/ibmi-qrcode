@@ -3,6 +3,7 @@
 /*                                                                   */
 /* Creates in library &LIB:                                          */
 /*   IQRSRV   *SRVPGM  QR code encoder and 5250 renderer             */
+/*   IQRRENDERPNG, IQRRENDERSVG  SQL functions over IQRSRV           */
 /*   IQRDEMO  *FILE    demo display file                             */
 /*   IQRDEMO  *PGM     demo program                                  */
 /*   IQRUNIT  *SRVPGM  iRPGUnit test suite (only if &RULIB given)    */
@@ -25,8 +26,8 @@
 /* QCMDEXC, so this program also compiles without iRPGUnit.          */
 /* Compile messages are in the job log and the compile listings.     */
 /*                                                                   */
-/* @version 1.1                                                      */
-/* @date    2026-12-19                                               */
+/* @version 1.2                                                      */
+/* @date    2026-12-20                                               */
 /*-------------------------------------------------------------------*/
              PGM        PARM(&LIB &RULIB)
 
@@ -36,7 +37,8 @@
              DCL        VAR(&STEP)    TYPE(*CHAR) LEN(40)
              DCL        VAR(&CMD)     TYPE(*CHAR) LEN(512)
 
-             MONMSG     MSGID(CPF0000 RNS0000) EXEC(GOTO CMDLBL(ERROR))
+             MONMSG     MSGID(CPF0000 RNS0000 SQL0000) +
+                          EXEC(GOTO CMDLBL(ERROR))
 
 /* Optional parameter: iRPGUnit library */
              CHGVAR     VAR(&TESTLIB) VALUE(&RULIB)
@@ -56,6 +58,11 @@
                           SRCSTMF('QSRVSRC/iqrsrv.bnd') +
                           TEXT('QR code encoder and 5250 renderer') +
                           REPLACE(*YES)
+
+/* SQL functions iqrRenderPNG and iqrRenderSVG */
+             CHGVAR     VAR(&STEP) VALUE('RUNSQLSTM iqrsrv.sql')
+             RUNSQLSTM  SRCSTMF('QSQLSRC/iqrsrv.sql') COMMIT(*NONE) +
+                          NAMING(*SQL) DFTRDBCOL(&LIB)
 
 /* Display file IQRDEMO (via a source member in QTEMP) */
              CHGVAR     VAR(&STEP) VALUE('CRTDSPF IQRDEMO')

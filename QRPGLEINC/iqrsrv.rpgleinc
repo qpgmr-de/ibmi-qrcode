@@ -1,6 +1,6 @@
 **free
 ///
-// IQRSRV - QR code encoder and 5250 renderer: public interface
+// IQRSRV - QR code encoder, 5250, PNG and SVG renderer: public interface
 //
 // Constants, templates and prototypes of service program IQRSRV.
 //
@@ -9,8 +9,8 @@
 //   compile with INCDIR('<project directory>/QRPGLEINC')
 //   bind with service program IQRSRV
 //
-// @version 1.0
-// @date    2026-12-19
+// @version 1.1
+// @date    2026-12-20
 ///
 
 /if defined(IQRSRV_H)
@@ -25,6 +25,15 @@ dcl-c #QR_OK            0;
 dcl-c #QR_ERR_TOO_LONG  1;   // text does not fit the largest allowed version
 dcl-c #QR_ERR_AREA      2;   // screen area too small for the requested version
 dcl-c #QR_ERR_PARM      3;   // invalid parameter (ECC level, version, area)
+dcl-c #QR_ERR_SIZE      4;   // output buffer too small
+
+//------------------------------------------------------------------
+// Limits
+//------------------------------------------------------------------
+dcl-c #QR_MAX_SCALE    50;      // max pixels per module (PNG, SVG)
+dcl-c #QR_MAX_BORDER   50;      // max border in modules (PNG, SVG)
+dcl-c #QR_SVG_MAX      320000;  // max length of an SVG (version 40)
+dcl-c #QR_PNG_SQL_MAX  1048576; // max PNG of SQL function (BLOB(1M))
 
 //------------------------------------------------------------------
 // Encoded QR symbol
@@ -37,6 +46,14 @@ dcl-ds qrSymbol_t qualified template;
   ecc      char(1);
   mask     int(10);
   modules  char(31329);          // 177 x 177 = version 40
+end-ds;
+
+//------------------------------------------------------------------
+// BLOB result of SQL function iqrRenderPNG (PARAMETER STYLE SQL)
+//------------------------------------------------------------------
+dcl-ds qrPngBlob_t qualified template;
+  length int(10);
+  data   char(#QR_PNG_SQL_MAX) ccsid(*hex);
 end-ds;
 
 //------------------------------------------------------------------
@@ -156,4 +173,116 @@ dcl-pr qrRenderSymbol5250 int(10) extproc(*dclcase);
   area   char(32767) options(*varsize);
   rows   int(10) const;
   width  int(10) const;
+end-pr;
+
+///
+// Render an encoded symbol as a PNG image
+//
+// The image is 1 bit grayscale and not compressed (deflate stored
+// blocks). It is square: (size + 2 * border) * scale pixels.
+// The buffer holds binary data: declare it with CCSID(*HEX) and write
+// it to a stream file without conversion.
+//
+// @param symbol    Symbol returned by qrEncode
+// @param scale     Pixels per module (1-50)
+// @param border    Light border in modules (0-50, the standard is 4)
+// @param png       Buffer for the PNG data
+// @param pngSize   Size of the buffer in bytes
+// @param pngLength Returned length of the PNG data; the required size
+//                  if the buffer is too small
+// @return #QR_OK, #QR_ERR_PARM or #QR_ERR_SIZE
+///
+dcl-pr qrRenderPNG int(10) extproc(*dclcase);
+  symbol    likeds(qrSymbol_t) const;
+  scale     int(10) const;
+  border    int(10) const;
+  png       char(16773104) options(*varsize) ccsid(*hex);
+  pngSize   int(10) const;
+  pngLength int(10);
+end-pr;
+
+///
+// Render an encoded symbol as an SVG image
+//
+// Returns a complete <svg> element in UTF-8: a white rectangle and
+// one black path with a segment for every horizontal run of dark
+// modules. The image scales without loss; scale only sets the
+// default width and height.
+//
+// @param symbol Symbol returned by qrEncode
+// @param scale  Pixels per module for width and height (1-50)
+// @param border Light border in modules (0-50, the standard is 4)
+// @return SVG text, empty if a parameter is invalid
+///
+dcl-pr qrRenderSVG varchar(#QR_SVG_MAX) ccsid(1208) extproc(*dclcase);
+  symbol likeds(qrSymbol_t) const;
+  scale  int(10) const;
+  border int(10) const;
+end-pr;
+
+///
+// SQL function iqrRenderPNG: encode text and render it as PNG
+//
+// External scalar function, PARAMETER STYLE SQL, see
+// QSQLSRC/iqrsrv.sql. The ECC level is boosted if the data still
+// fits. Every error (text too long, invalid parameter, PNG larger
+// than 1 MB) returns NULL.
+//
+// @param text      Text to encode
+// @param ecc       Error correction level L, M, Q or H
+// @param scale     Pixels per module (1-50)
+// @param border    Light border in modules (0-50)
+// @param png       Returned BLOB
+// @param textInd   Null indicator of text
+// @param eccInd    Null indicator of ecc
+// @param scaleInd  Null indicator of scale
+// @param borderInd Null indicator of border
+// @param pngInd    Returned null indicator of the result, -1 = NULL
+// @param sqlState  SQLSTATE, not changed
+///
+dcl-pr qrRenderPNG_SQL extproc(*dclcase);
+  text      varchar(4000) const;
+  ecc       char(1) const;
+  scale     int(10) const;
+  border    int(10) const;
+  png       likeds(qrPngBlob_t);
+  textInd   int(5) const;
+  eccInd    int(5) const;
+  scaleInd  int(5) const;
+  borderInd int(5) const;
+  pngInd    int(5);
+  sqlState  char(5);
+end-pr;
+
+///
+// SQL function iqrRenderSVG: encode text and render it as SVG
+//
+// External scalar function, PARAMETER STYLE SQL, see
+// QSQLSRC/iqrsrv.sql. The result is a CLOB in UTF-8; the ECC level
+// is boosted if the data still fits. Every error returns NULL.
+//
+// @param text      Text to encode
+// @param ecc       Error correction level L, M, Q or H
+// @param scale     Pixels per module (1-50)
+// @param border    Light border in modules (0-50)
+// @param svg       Returned CLOB (4 byte length + data)
+// @param textInd   Null indicator of text
+// @param eccInd    Null indicator of ecc
+// @param scaleInd  Null indicator of scale
+// @param borderInd Null indicator of border
+// @param svgInd    Returned null indicator of the result, -1 = NULL
+// @param sqlState  SQLSTATE, not changed
+///
+dcl-pr qrRenderSVG_SQL extproc(*dclcase);
+  text      varchar(4000) const;
+  ecc       char(1) const;
+  scale     int(10) const;
+  border    int(10) const;
+  svg       varchar(#QR_SVG_MAX: 4) ccsid(1208);
+  textInd   int(5) const;
+  eccInd    int(5) const;
+  scaleInd  int(5) const;
+  borderInd int(5) const;
+  svgInd    int(5);
+  sqlState  char(5);
 end-pr;

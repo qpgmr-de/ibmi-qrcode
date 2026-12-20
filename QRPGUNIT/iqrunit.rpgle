@@ -4,10 +4,10 @@
 //
 // Every test procedure calls one IQRSRV procedure and compares the
 // result (return code, version, ECC level, mask, Adler-32 checksum of
-// the modules / screen cells) with expected values. The expected values
-// were computed with Project Nayuki's reference implementation (Python
-// package qrcodegen); the rendered screens were simulated and decoded
-// with OpenCV.
+// the modules / screen cells / PNG and SVG bytes) with expected values.
+// The expected values were computed with Project Nayuki's reference
+// implementation (Python package qrcodegen); the rendered screens, PNG
+// and SVG images were checked and decoded with OpenCV.
 //
 // Requires iRPGUnit (https://github.com/tools-400/irpgunit) in the
 // library list.
@@ -16,8 +16,8 @@
 //        project directory, see QCLSRC/iqrbuild.clle and README.md
 // Run:   RUCALLTST TSTPGM(<library>/IQRUNIT)
 //
-// @version 2.0
-// @date    2026-12-19
+// @version 2.1
+// @date    2026-12-20
 ///
 
 ctl-opt nomain option(*srcstmt:*nodebugio) ccsid(*char:*jobrun);
@@ -246,6 +246,138 @@ end-proc;
 
 
 //==================================================================
+// qrRenderPNG
+//==================================================================
+
+///
+// Version 1, 8 pixels per module, standard border: 232 x 232 pixels
+///
+dcl-proc testPngV1Scale8 export;
+  prCheckPng('HTTPS://PUB400.COM': 8: 4: 140000:
+             #QR_OK: 7028: 238372959);
+end-proc;
+
+///
+// 1 pixel per module, no border: 21 x 21 pixels, padding bits
+///
+dcl-proc testPngV1Scale1 export;
+  prCheckPng('HTTPS://PUB400.COM': 1: 0: 140000:
+             #QR_OK: 152: 2698979306);
+end-proc;
+
+///
+// Version 26 with 1032 x 1032 pixels: 3 deflate blocks
+///
+dcl-proc testPngV26MultiBlock export;
+  prCheckPng(prRepeat('Grüße aus Österreich - 1 € ': 40): 8: 4: 140000:
+             #QR_OK: 134238: 2498999528);
+end-proc;
+
+///
+// Buffer too small: required size is returned
+///
+dcl-proc testPngBufferTooSmall export;
+  prCheckPng('HTTPS://PUB400.COM': 8: 4: 7027:
+             #QR_ERR_SIZE: 7028: -1);
+end-proc;
+
+///
+// Invalid scale
+///
+dcl-proc testPngInvalidScale export;
+  prCheckPng('HTTPS://PUB400.COM': 0: 4: 140000:
+             #QR_ERR_PARM: 0: -1);
+end-proc;
+
+///
+// Symbol not encoded
+///
+dcl-proc testPngNoSymbol export;
+  dcl-ds symbol likeds(qrSymbol_t) inz;
+  dcl-s png    char(100) ccsid(*hex);
+  dcl-s length int(10);
+
+  iEqual(#QR_ERR_PARM: qrRenderPNG(symbol: 8: 4: png: %size(png): length)
+        : 'return code');
+  iEqual(0: length: 'length');
+end-proc;
+
+
+//==================================================================
+// qrRenderSVG
+//==================================================================
+
+///
+// Version 1, 8 pixels per module, standard border
+///
+dcl-proc testSvgV1 export;
+  prCheckSvg('HTTPS://PUB400.COM': 8: 4: 1729: 3080837828);
+end-proc;
+
+///
+// Version 26 with UTF-8 text (umlauts, euro sign)
+///
+dcl-proc testSvgV26 export;
+  prCheckSvg(prRepeat('Grüße aus Österreich - 1 € ': 40): 8: 4:
+             53354: 1317175305);
+end-proc;
+
+///
+// Invalid border: empty result
+///
+dcl-proc testSvgInvalidBorder export;
+  prCheckSvg('HTTPS://PUB400.COM': 8: 51: 0: -1);
+end-proc;
+
+
+//==================================================================
+// qrRenderPNG_SQL / qrRenderSVG_SQL (SQL functions)
+//==================================================================
+
+///
+// PNG of version 1, same bytes as qrRenderPNG
+///
+dcl-proc testSqlPngV1 export;
+  prCheckSqlPng('HTTPS://PUB400.COM': 'L': 8: 4: 0: 7028: 238372959);
+end-proc;
+
+///
+// Text too long for version 40: NULL
+///
+dcl-proc testSqlPngTooLong export;
+  prCheckSqlPng(prRepeat('abcdefghij': 300): 'L': 8: 4: -1: 0: -1);
+end-proc;
+
+///
+// Invalid ECC level: NULL
+///
+dcl-proc testSqlPngInvalidEcc export;
+  prCheckSqlPng('HTTPS://PUB400.COM': 'X': 8: 4: -1: 0: -1);
+end-proc;
+
+///
+// PNG larger than the BLOB (6050 x 6050 pixels): NULL
+///
+dcl-proc testSqlPngTooLarge export;
+  prCheckSqlPng('HTTPS://PUB400.COM': 'L': 50: 50: -1: 0: -1);
+end-proc;
+
+///
+// SVG of version 1, same text as qrRenderSVG
+///
+dcl-proc testSqlSvgV1 export;
+  prCheckSqlSvg('HTTPS://PUB400.COM': 'L': 8: 4: 0: 1729: 3080837828);
+end-proc;
+
+///
+// Invalid scale: NULL
+///
+dcl-proc testSqlSvgInvalidScale export;
+  prCheckSqlSvg('HTTPS://PUB400.COM': 'L': 0: 4: -1: 0: -1);
+end-proc;
+
+
+//==================================================================
 // Internal procedures
 //==================================================================
 
@@ -324,6 +456,188 @@ dcl-proc prCheckRender;
         : 'return code');
   iEqual(expChecksum: prChecksum(%addr(area): rows * width)
         : 'screen checksum');
+end-proc;
+
+
+///
+// Encode (ECC L, boosted) and render as PNG, compare with the
+// expected values
+//
+// @param text        Text to encode
+// @param scale       Pixels per module
+// @param border      Border in modules
+// @param bufSize     Buffer size passed to qrRenderPNG
+// @param expRc       Expected return code
+// @param expLength   Expected PNG length
+// @param expChecksum Expected Adler-32 of the PNG bytes, -1 = none
+///
+dcl-proc prCheckPng;
+  dcl-pi *n;
+    text        varchar(8000) const;
+    scale       int(10) const;
+    border      int(10) const;
+    bufSize     int(10) const;
+    expRc       int(10) const;
+    expLength   int(10) const;
+    expChecksum int(20) const;
+  end-pi;
+
+  dcl-ds symbol likeds(qrSymbol_t);
+  dcl-ds info   likeds(qrInfo_t);
+  dcl-s png    char(140000) ccsid(*hex);
+  dcl-s length int(10);
+
+  iEqual(#QR_OK: qrEncode(text: 'L': 1: 40: *on: symbol: info)
+        : 'encode');
+  iEqual(expRc: qrRenderPNG(symbol: scale: border: png: bufSize: length)
+        : 'return code');
+  iEqual(expLength: length: 'length');
+  if expChecksum >= 0;
+    iEqual(expChecksum: prByteChecksum(%addr(png): length): 'checksum');
+  endif;
+end-proc;
+
+
+///
+// Encode (ECC L, boosted) and render as SVG, compare with the
+// expected values
+//
+// @param text        Text to encode
+// @param scale       Pixels per module
+// @param border      Border in modules
+// @param expLength   Expected length in bytes (UTF-8)
+// @param expChecksum Expected Adler-32 of the UTF-8 bytes, -1 = none
+///
+dcl-proc prCheckSvg;
+  dcl-pi *n;
+    text        varchar(8000) const;
+    scale       int(10) const;
+    border      int(10) const;
+    expLength   int(10) const;
+    expChecksum int(20) const;
+  end-pi;
+
+  dcl-ds symbol likeds(qrSymbol_t);
+  dcl-ds info   likeds(qrInfo_t);
+  dcl-s svg varchar(#QR_SVG_MAX) ccsid(1208);
+
+  iEqual(#QR_OK: qrEncode(text: 'L': 1: 40: *on: symbol: info)
+        : 'encode');
+  svg = qrRenderSVG(symbol: scale: border);
+  iEqual(expLength: %len(svg): 'length');
+  if expChecksum >= 0;
+    iEqual(expChecksum: prByteChecksum(%addr(svg: *data): %len(svg))
+          : 'checksum');
+  endif;
+end-proc;
+
+
+///
+// Call qrRenderPNG_SQL like the SQL function and compare the result
+//
+// @param text        Text to encode
+// @param ecc         ECC level
+// @param scale       Pixels per module
+// @param border      Border in modules
+// @param expInd      Expected null indicator (0 or -1)
+// @param expLength   Expected BLOB length
+// @param expChecksum Expected Adler-32 of the BLOB, -1 = none
+///
+dcl-proc prCheckSqlPng;
+  dcl-pi *n;
+    text        varchar(4000) const;
+    ecc         char(1) const;
+    scale       int(10) const;
+    border      int(10) const;
+    expInd      int(5) const;
+    expLength   int(10) const;
+    expChecksum int(20) const;
+  end-pi;
+
+  dcl-ds png likeds(qrPngBlob_t) static;
+  dcl-s pngInd   int(5);
+  dcl-s sqlState char(5) inz('00000');
+
+  qrRenderPNG_SQL(text: ecc: scale: border: png: 0: 0: 0: 0:
+                  pngInd: sqlState);
+  iEqual(expInd: pngInd: 'null indicator');
+  iEqual(expLength: png.length: 'length');
+  aEqual('00000': sqlState: 'SQLSTATE');
+  if expChecksum >= 0;
+    iEqual(expChecksum: prByteChecksum(%addr(png.data): png.length)
+          : 'checksum');
+  endif;
+end-proc;
+
+
+///
+// Call qrRenderSVG_SQL like the SQL function and compare the result
+//
+// @param text        Text to encode
+// @param ecc         ECC level
+// @param scale       Pixels per module
+// @param border      Border in modules
+// @param expInd      Expected null indicator (0 or -1)
+// @param expLength   Expected CLOB length in bytes
+// @param expChecksum Expected Adler-32 of the CLOB, -1 = none
+///
+dcl-proc prCheckSqlSvg;
+  dcl-pi *n;
+    text        varchar(4000) const;
+    ecc         char(1) const;
+    scale       int(10) const;
+    border      int(10) const;
+    expInd      int(5) const;
+    expLength   int(10) const;
+    expChecksum int(20) const;
+  end-pi;
+
+  dcl-s svg      varchar(#QR_SVG_MAX: 4) ccsid(1208) static;
+  dcl-s svgInd   int(5);
+  dcl-s sqlState char(5) inz('00000');
+
+  qrRenderSVG_SQL(text: ecc: scale: border: svg: 0: 0: 0: 0:
+                  svgInd: sqlState);
+  iEqual(expInd: svgInd: 'null indicator');
+  iEqual(expLength: %len(svg): 'length');
+  aEqual('00000': sqlState: 'SQLSTATE');
+  if expChecksum >= 0;
+    iEqual(expChecksum: prByteChecksum(%addr(svg: *data): %len(svg))
+          : 'checksum');
+  endif;
+end-proc;
+
+
+///
+// Adler-32 checksum of bytes (as zlib.adler32)
+//
+// @param pData  Start of the data
+// @param length Number of bytes
+// @return Checksum
+///
+dcl-proc prByteChecksum;
+  dcl-pi *n int(20);
+    pData  pointer value;
+    length int(10) const;
+  end-pi;
+
+  dcl-ds byte;
+    byteChar  char(1);
+    byteValue uns(3) overlay(byteChar);
+  end-ds;
+  dcl-s data char(1) based(pData);
+  dcl-s a    int(20) inz(1);
+  dcl-s b    int(20);
+  dcl-s i    int(10);
+
+  for i = 1 to length;
+    byteChar = data;
+    a = %rem(a + byteValue: 65521);
+    b = %rem(b + a: 65521);
+    pData += 1;
+  endfor;
+
+  return b * 65536 + a;
 end-proc;
 
 

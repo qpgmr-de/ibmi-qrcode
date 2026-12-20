@@ -9,6 +9,8 @@ attributes.
 * Byte mode text is converted from the job CCSID to UTF-8 (umlauts and € work)
 * Rendering for 5250 screens: one QR module = 2 screen cells
 * Works with 24×80 (QR version 1) and 27×132 screens (QR versions 1 and 2)
+* PNG and SVG output for web pages, e-mails or documents (all versions)
+* SQL functions `iqrRenderPNG` and `iqrRenderSVG`
 * Verified against an established reference encoder; tested by scanning
   real 5250 screens with a phone camera
 
@@ -49,6 +51,7 @@ Capacities are for error correction level L.
 | `QSRVSRC`    | `iqrsrv.bnd` – binder source of the service program           |
 | `QDDSSRC`    | `iqrdemo.dspf` – display file of the demo                     |
 | `QRPGUNIT`   | `iqrunit.rpgle` – iRPGUnit test suite                         |
+| `QSQLSRC`    | `iqrsrv.sql` – SQL functions over the service program         |
 | `QCLSRC`     | `iqrbuild.clle` – build program                               |
 
 ## Installation
@@ -92,9 +95,11 @@ Optional, for the unit tests: [iRPGUnit](https://github.com/tools-400/irpgunit)
    | IQRDEMO | `*PGM`    | Demo program                                  |
    | IQRUNIT | `*SRVPGM` | iRPGUnit test suite (only with iRPGUnit)      |
 
+   and the SQL functions `IQRRENDERPNG` and `IQRRENDERSVG`.
+
    `CRTDSPF` can't compile stream files, so the build program copies the
    DDS into a source member in QTEMP. Everything else is compiled directly
-   from the IFS.
+   from the IFS; the SQL functions are created with `RUNSQLSTM`.
 
 3. Run the unit tests (optional, requires iRPGUnit):
 
@@ -103,7 +108,7 @@ Optional, for the unit tests: [iRPGUnit](https://github.com/tools-400/irpgunit)
    ```
 
    Use the library you installed iRPGUnit into instead of `RPGUNIT`. The
-   suite has 23 test cases; the expected values were computed with a
+   suite has 38 test cases; the expected values were computed with a
    reference QR encoder.
 
 ## Demo program
@@ -212,6 +217,68 @@ centered; the area needs at least `size + 2` rows and `(size + 2) × 2 + 1`
 cells per row (size = 21 for version 1, 25 for version 2).
 `qrMaxVersion5250(rows: width)` returns the largest version that fits.
 
+### Create a PNG or SVG image
+
+Encode once with `qrEncode`, then render the symbol. Both procedures take
+the pixels per module (1–50) and the light border in modules (0–50; the
+QR standard asks for 4).
+
+```rpgle
+dcl-ds symbol likeds(qrSymbol_t);
+dcl-ds info   likeds(qrInfo_t);
+dcl-s png    char(200000) ccsid(*hex);   // binary data
+dcl-s pngLen int(10);
+dcl-s svg    varchar(#QR_SVG_MAX) ccsid(1208);
+
+rc = qrEncode('HTTPS://EXAMPLE.COM': 'M': 1: 40: *on: symbol: info);
+
+rc = qrRenderPNG(symbol: 8: 4: png: %size(png): pngLen);
+// %subst(png: 1: pngLen) is the PNG file
+
+svg = qrRenderSVG(symbol: 8: 4);         // <svg ...>...</svg>
+```
+
+* **PNG**: 1 bit grayscale, not compressed (no compression library on
+  IBM i needed). Version 1 at 8 pixels per module is about 7 KB, version 10
+  about 34 KB. The buffer must be declared with `ccsid(*hex)`. If it is too
+  small, `qrRenderPNG` returns `#QR_ERR_SIZE` and the required size in the
+  length parameter. Write the data to a stream file without CCSID
+  conversion.
+* **SVG**: UTF-8 text, one white rectangle and one black path. It scales
+  without loss; the scale only sets the default width and height. Version 1
+  is about 1.7 KB. It can be written to a `.svg` file or placed directly
+  into an HTML page.
+
+### SQL functions
+
+`iqrRenderPNG` and `iqrRenderSVG` encode a text and return the image, or
+NULL if anything goes wrong (text too long, invalid parameter, image too
+large). They are external functions over `qrRenderPNG_SQL` and
+`qrRenderSVG_SQL` in IQRSRV.
+
+```sql
+VALUES MYLIB.iqrRenderPNG('HTTPS://PUB400.COM');
+
+SELECT id, MYLIB.iqrRenderPNG(url, 'Q', 4, 4) AS qr
+  FROM mytable;
+
+CALL QSYS2.IFS_WRITE_BINARY(
+       PATH_NAME   => '/home/me/qr.png',
+       LINE        => MYLIB.iqrRenderPNG('HTTPS://PUB400.COM'),
+       OVERWRITE   => 'REPLACE',
+       END_OF_LINE => 'NONE');
+```
+
+| Parameter | Description                                              | Default |
+|-----------|----------------------------------------------------------|---------|
+| `text`    | Text to encode, `VARCHAR(4000)`                          |         |
+| `ecc`     | Error correction L, M, Q or H (boosted if the data fits) | `'M'`   |
+| `scale`   | Pixels per module, 1–50                                  | `8`     |
+| `border`  | Light border in modules, 0–50                            | `4`     |
+
+`iqrRenderPNG` returns a `BLOB(1M)`, `iqrRenderSVG` a `CLOB(320000)` in
+UTF-8 (CCSID 1208).
+
 ### Procedures
 
 | Procedure            | Description                                              |
@@ -221,11 +288,16 @@ cells per row (size = 21 for version 1, 25 for version 2).
 | `qrMaxVersion5250`   | Largest version for a screen area                        |
 | `qrRender5250`       | Encode and render into a screen area                     |
 | `qrRenderSymbol5250` | Render an encoded symbol into a screen area              |
+| `qrRenderPNG`        | Render an encoded symbol as a PNG image                  |
+| `qrRenderSVG`        | Render an encoded symbol as an SVG image (UTF-8 text)    |
+| `qrRenderPNG_SQL`    | SQL function `iqrRenderPNG` (`PARAMETER STYLE SQL`)      |
+| `qrRenderSVG_SQL`    | SQL function `iqrRenderSVG` (`PARAMETER STYLE SQL`)      |
 
-`qrEncode` works without a screen, for example to print QR codes or to
-create images: loop over the modules with `qrIsDark(symbol: x: y)`.
+For other output formats, for example printer data, loop over the modules
+with `qrIsDark(symbol: x: y)`.
 
-Return codes: `#QR_OK`, `#QR_ERR_TOO_LONG`, `#QR_ERR_AREA`, `#QR_ERR_PARM`.
+Return codes: `#QR_OK`, `#QR_ERR_TOO_LONG`, `#QR_ERR_AREA`, `#QR_ERR_PARM`,
+`#QR_ERR_SIZE`.
 `qrInfo_t` returns the version, error correction level used, mask, mode,
 data length, capacity and an error message. All procedures are documented
 in `QRPGLEINC/iqrsrv.rpgleinc`.
