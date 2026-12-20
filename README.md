@@ -64,17 +64,17 @@ Optional, for the unit tests: [iRPGUnit](https://github.com/tools-400/irpgunit)
 1. Copy the project to a directory in the IFS, for example with git:
 
    ```
-   git clone https://github.com/qpgmr-de/ibmi-qrcode.git /home/me/iqr
+   git clone https://github.com/qpgmr-de/ibmi-qrcode.git /home/me/ibmi-qrcode
    ```
 
    Make sure the files are tagged as UTF-8 (CCSID 1208). If you copied them
-   another way, run in PASE: `find /home/me/iqr -type f -exec setccsid 1208 {} \;`
+   another way, run in PASE: `find /home/me/ibmi-qrcode -type f -exec setccsid 1208 {} \;`
 
 2. Compile the build program and build all objects into your library.
    Source paths are relative, so change to the project directory first:
 
    ```
-   CHGCURDIR  DIR('/home/me/iqr')
+   CHGCURDIR  DIR('/home/me/ibmi-qrcode')
    CRTBNDCL   PGM(MYLIB/IQRBUILD) SRCSTMF('QCLSRC/iqrbuild.clle')
    CALL       PGM(MYLIB/IQRBUILD) PARM(MYLIB)
    ```
