@@ -15,18 +15,18 @@
 --   VALUES iqrRenderSVG('HTTPS://PUB400.COM');
 --
 -- Parameters:
---   text    Text to encode (converted to UTF-8 for byte mode)
+--   text    Text to encode (UTF-8, converted by Db2)
 --   ecc     Error correction level L, M, Q or H (boosted if the
 --           data still fits), default M
 --   scale   Pixels per module 1-50, default 8
 --   border  Light border in modules 0-50, default 4
 --
--- @version 1.0
--- @date    2026-12-20
+-- @version 1.1
+-- @date    2026-12-23
 --------------------------------------------------------------------
 
 CREATE OR REPLACE FUNCTION iqrRenderPNG (
-    text   VARCHAR(4000),
+    text   VARCHAR(16000) CCSID 1208,
     ecc    CHAR(1) DEFAULT 'M',
     scale  INTEGER DEFAULT 8,
     border INTEGER DEFAULT 4)
@@ -46,7 +46,7 @@ COMMENT ON SPECIFIC FUNCTION IQRPNG IS
   'QR code as PNG image (IQR)';
 
 CREATE OR REPLACE FUNCTION iqrRenderSVG (
-    text   VARCHAR(4000),
+    text   VARCHAR(16000) CCSID 1208,
     ecc    CHAR(1) DEFAULT 'M',
     scale  INTEGER DEFAULT 8,
     border INTEGER DEFAULT 4)

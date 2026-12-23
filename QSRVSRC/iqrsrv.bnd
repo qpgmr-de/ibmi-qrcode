@@ -1,6 +1,7 @@
 /* IQRSRV - binder source                                         */
 /* Add new exports at the end only; keep the signature.             */
-STRPGMEXP PGMLVL(*CURRENT) SIGNATURE('IQRSRV V1')
+/* V2: text parameters in UTF-8, callers of V1 must be recompiled.  */
+STRPGMEXP PGMLVL(*CURRENT) SIGNATURE('IQRSRV V2')
   EXPORT SYMBOL("qrEncode")
   EXPORT SYMBOL("qrIsDark")
   EXPORT SYMBOL("qrMaxVersion5250")

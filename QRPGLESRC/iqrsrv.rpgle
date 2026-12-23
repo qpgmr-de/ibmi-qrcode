@@ -22,7 +22,9 @@
 //   qrRenderPNG_SQL and qrRenderSVG_SQL. THREAD(*SERIALIZE) protects
 //   the global work storage if SQL runs them in several threads.
 //
-// Text is passed in the job CCSID; byte mode data is converted to UTF-8.
+// Text is passed in UTF-8. The compiler converts the text of RPG callers
+// from its CCSID, so Unicode fields keep characters that do not exist in
+// the job CCSID (for example the euro sign in CCSID 273).
 //
 // The encoding steps (segment encoding, Reed-Solomon, module placement,
 // mask penalty) follow the structure of Project Nayuki's QR Code
@@ -32,8 +34,8 @@
 // Build: CALL IQRBUILD PARM(<library>) from the project directory,
 //        see QCLSRC/iqrbuild.clle and README.md
 //
-// @version 1.1
-// @date    2026-12-20
+// @version 1.2
+// @date    2026-12-23
 ///
 
 ctl-opt nomain option(*srcstmt:*nodebugio) ccsid(*char:*jobrun)
@@ -111,7 +113,7 @@ dcl-s gCrcTable    uns(10) dim(256);              // CRC-32 per byte value
 ///
 // Encode text into a QR code symbol
 //
-// @param text       Text to encode (job CCSID)
+// @param text       Text to encode (UTF-8, converted by the compiler)
 // @param ecc        Error correction level L, M, Q or H
 // @param minVersion Smallest version to use (1-40)
 // @param maxVersion Largest version to use (1-40)
@@ -122,7 +124,7 @@ dcl-s gCrcTable    uns(10) dim(256);              // CRC-32 per byte value
 ///
 dcl-proc qrEncode export;
   dcl-pi *n int(10);
-    text       varchar(8000) const;
+    text       varchar(24000) ccsid(*utf8) const;
     ecc        char(1) const;
     minVersion int(10) const;
     maxVersion int(10) const;
@@ -319,7 +321,7 @@ end-proc;
 ///
 // Encode text and render it into a 5250 screen area
 //
-// @param text     Text to encode (job CCSID)
+// @param text     Text to encode (UTF-8, converted by the compiler)
 // @param ecc      Error correction level L, M, Q or H
 // @param boostEcc *on = raise the ECC level if the data still fits
 // @param version  QR version to use, 0 = smallest that fits
@@ -331,7 +333,7 @@ end-proc;
 ///
 dcl-proc qrRender5250 export;
   dcl-pi *n int(10);
-    text     varchar(8000) const;
+    text     varchar(24000) ccsid(*utf8) const;
     ecc      char(1) const;
     boostEcc ind const;
     version  int(10) const;
@@ -629,7 +631,7 @@ end-proc;
 ///
 dcl-proc qrRenderPNG_SQL export;
   dcl-pi *n;
-    text      varchar(4000) const;
+    text      varchar(16000) ccsid(*utf8) const;
     ecc       char(1) const;
     scale     int(10) const;
     border    int(10) const;
@@ -680,7 +682,7 @@ end-proc;
 ///
 dcl-proc qrRenderSVG_SQL export;
   dcl-pi *n;
-    text      varchar(4000) const;
+    text      varchar(16000) ccsid(*utf8) const;
     ecc       char(1) const;
     scale     int(10) const;
     border    int(10) const;

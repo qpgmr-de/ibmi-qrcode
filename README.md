@@ -6,7 +6,7 @@ attributes.
 
 * QR Code Model 2, versions 1–40, error correction levels L, M, Q and H
 * Numeric, alphanumeric and byte mode, chosen automatically from the content
-* Byte mode text is converted from the job CCSID to UTF-8 (umlauts and € work)
+* Text is passed and encoded in UTF-8 (umlauts and € work)
 * Rendering for 5250 screens: one QR module = 2 screen cells
 * Works with 24×80 (QR version 1) and 27×132 screens (QR versions 1 and 2)
 * PNG and SVG output for web pages, e-mails or documents (all versions)
@@ -182,6 +182,14 @@ Include the prototypes and bind to IQRSRV:
 Compile with `INCDIR('<project directory>/QRPGLEINC')` and
 `BNDSRVPGM((MYLIB/IQRSRV))`.
 
+The text parameters are UTF-8 (`varchar ccsid(*utf8) const`). You can pass
+any character or Unicode field; the compiler converts it. A character that
+doesn't exist in the CCSID of your field is lost before the call: CCSID 273
+has no €, so use a Unicode field (or CCSID 1141) for such text.
+
+Programs compiled against signature `IQRSRV V1` must be recompiled, because
+the text parameters used the job CCSID there.
+
 ### Render a QR code into a screen field
 
 Your program only provides the screen field. The easiest option is one
@@ -197,7 +205,7 @@ protected with `DSPATR(PR)`. Example: 23 lines of 51 cells:
 dcl-ds info likeds(qrInfo_t);
 dcl-s rc int(10);
 
-rc = qrRender5250('HTTPS://EXAMPLE.COM'   // text (job CCSID)
+rc = qrRender5250('HTTPS://EXAMPLE.COM'   // text (converted to UTF-8)
                  : 'L'                    // error correction L/M/Q/H
                  : *on                    // boost error correction
                  : 0                      // version, 0 = smallest that fits
@@ -271,7 +279,7 @@ CALL QSYS2.IFS_WRITE_BINARY(
 
 | Parameter | Description                                              | Default |
 |-----------|----------------------------------------------------------|---------|
-| `text`    | Text to encode, `VARCHAR(4000)`                          |         |
+| `text`    | Text to encode, `VARCHAR(16000) CCSID 1208`              |         |
 | `ecc`     | Error correction L, M, Q or H (boosted if the data fits) | `'M'`   |
 | `scale`   | Pixels per module, 1–50                                  | `8`     |
 | `border`  | Light border in modules, 0–50                            | `4`     |

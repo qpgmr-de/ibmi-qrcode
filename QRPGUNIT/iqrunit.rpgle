@@ -16,14 +16,27 @@
 //        project directory, see QCLSRC/iqrbuild.clle and README.md
 // Run:   RUCALLTST TSTPGM(<library>/IQRUNIT)
 //
-// @version 2.1
-// @date    2026-12-20
+// @version 2.2
+// @date    2026-12-23
 ///
 
 ctl-opt nomain option(*srcstmt:*nodebugio) ccsid(*char:*jobrun);
 
 /copy qinclude,TESTCASE
 /copy iqrsrv.rpgleinc
+
+//------------------------------------------------------------------
+// Test texts with non-ASCII characters
+// UCS-2 hex literals: independent of the CCSID of the source file and
+// of the job (CCSID 273, for example, has no euro sign)
+//------------------------------------------------------------------
+// Gr<u umlaut><sharp s>e aus B<o umlaut>blingen
+dcl-c #TEXT_UMLAUT  u'0047007200FC00DF006500200061007500730020004200F60062006C0069006E00670065006E';
+// <euro sign> 100
+dcl-c #TEXT_EURO    u'20AC0020003100300030';
+// Gr<u umlaut><sharp s>e aus <O umlaut>sterreich - 1 <euro sign><blank>
+dcl-c #TEXT_MIXED   u'0047007200FC00DF00650020006100750073002000D6007300740065+
+                      0072007200650069006300680020002D00200031002020AC0020';
 
 
 //==================================================================
@@ -88,10 +101,10 @@ dcl-proc testEncodeByteMixed export;
 end-proc;
 
 ///
-// Umlauts: converted from the job CCSID to UTF-8
+// Umlauts: 2 bytes each in UTF-8
 ///
 dcl-proc testEncodeUtf8Umlaut export;
-  prCheckEncode('Grüße aus Böblingen': 'H': 1: 40: *off:
+  prCheckEncode(#TEXT_UMLAUT: 'H': 1: 40: *off:
                 #QR_OK: 3: 'H': 3: 2994012583);
 end-proc;
 
@@ -99,7 +112,7 @@ end-proc;
 // Euro sign: 3 bytes in UTF-8
 ///
 dcl-proc testEncodeEuroSign export;
-  prCheckEncode('€ 100': 'M': 1: 40: *off:
+  prCheckEncode(#TEXT_EURO: 'M': 1: 40: *off:
                 #QR_OK: 1: 'M': 4: 3483828463);
 end-proc;
 
@@ -269,7 +282,7 @@ end-proc;
 // Version 26 with 1032 x 1032 pixels: 3 deflate blocks
 ///
 dcl-proc testPngV26MultiBlock export;
-  prCheckPng(prRepeat('Grüße aus Österreich - 1 € ': 40): 8: 4: 140000:
+  prCheckPng(prRepeat(#TEXT_MIXED: 40): 8: 4: 140000:
              #QR_OK: 134238: 2498999528);
 end-proc;
 
@@ -318,7 +331,7 @@ end-proc;
 // Version 26 with UTF-8 text (umlauts, euro sign)
 ///
 dcl-proc testSvgV26 export;
-  prCheckSvg(prRepeat('Grüße aus Österreich - 1 € ': 40): 8: 4:
+  prCheckSvg(prRepeat(#TEXT_MIXED: 40): 8: 4:
              53354: 1317175305);
 end-proc;
 
@@ -397,7 +410,7 @@ end-proc;
 ///
 dcl-proc prCheckEncode;
   dcl-pi *n;
-    text        varchar(8000) const;
+    text        varchar(8000) ccsid(*utf8) const;
     ecc         char(1) const;
     minVersion  int(10) const;
     maxVersion  int(10) const;
@@ -438,7 +451,7 @@ end-proc;
 ///
 dcl-proc prCheckRender;
   dcl-pi *n;
-    text        varchar(8000) const;
+    text        varchar(8000) ccsid(*utf8) const;
     ecc         char(1) const;
     boostEcc    ind const;
     version     int(10) const;
@@ -473,7 +486,7 @@ end-proc;
 ///
 dcl-proc prCheckPng;
   dcl-pi *n;
-    text        varchar(8000) const;
+    text        varchar(8000) ccsid(*utf8) const;
     scale       int(10) const;
     border      int(10) const;
     bufSize     int(10) const;
@@ -510,7 +523,7 @@ end-proc;
 ///
 dcl-proc prCheckSvg;
   dcl-pi *n;
-    text        varchar(8000) const;
+    text        varchar(8000) ccsid(*utf8) const;
     scale       int(10) const;
     border      int(10) const;
     expLength   int(10) const;
@@ -545,7 +558,7 @@ end-proc;
 ///
 dcl-proc prCheckSqlPng;
   dcl-pi *n;
-    text        varchar(4000) const;
+    text        varchar(8000) ccsid(*utf8) const;
     ecc         char(1) const;
     scale       int(10) const;
     border      int(10) const;
@@ -583,7 +596,7 @@ end-proc;
 ///
 dcl-proc prCheckSqlSvg;
   dcl-pi *n;
-    text        varchar(4000) const;
+    text        varchar(8000) ccsid(*utf8) const;
     ecc         char(1) const;
     scale       int(10) const;
     border      int(10) const;
@@ -692,12 +705,12 @@ end-proc;
 // @return Repeated string
 ///
 dcl-proc prRepeat;
-  dcl-pi *n varchar(8000);
-    text  varchar(1000) const;
+  dcl-pi *n varchar(8000) ccsid(*utf8);
+    text  varchar(1000) ccsid(*utf8) const;
     count int(10) const;
   end-pi;
 
-  dcl-s result varchar(8000);
+  dcl-s result varchar(8000) ccsid(*utf8);
   dcl-s i      int(10);
 
   for i = 1 to count;

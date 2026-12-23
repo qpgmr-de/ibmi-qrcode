@@ -9,8 +9,8 @@
 //   compile with INCDIR('<project directory>/QRPGLEINC')
 //   bind with service program IQRSRV
 //
-// @version 1.1
-// @date    2026-12-20
+// @version 1.2
+// @date    2026-12-23
 ///
 
 /if defined(IQRSRV_H)
@@ -80,7 +80,7 @@ end-ds;
 // the text is used. The mode (numeric, alphanumeric, byte) is chosen
 // from the content; byte mode data is converted to UTF-8.
 //
-// @param text       Text to encode (job CCSID)
+// @param text       Text to encode (UTF-8, converted by the compiler)
 // @param ecc        Error correction level L, M, Q or H
 // @param minVersion Smallest version to use (1-40)
 // @param maxVersion Largest version to use (1-40)
@@ -90,7 +90,7 @@ end-ds;
 // @return #QR_OK, #QR_ERR_TOO_LONG or #QR_ERR_PARM
 ///
 dcl-pr qrEncode int(10) extproc(*dclcase);
-  text       varchar(8000) const;
+  text       varchar(24000) ccsid(*utf8) const;
   ecc        char(1) const;
   minVersion int(10) const;
   maxVersion int(10) const;
@@ -135,7 +135,7 @@ end-pr;
 // structure over consecutive row fields or one CNTFLD(width) field.
 // On error the area is filled with blanks.
 //
-// @param text     Text to encode (job CCSID)
+// @param text     Text to encode (UTF-8, converted by the compiler)
 // @param ecc      Error correction level L, M, Q or H
 // @param boostEcc *on = raise the ECC level if the data still fits
 // @param version  QR version to use, 0 = smallest that fits
@@ -146,7 +146,7 @@ end-pr;
 // @return #QR_OK, #QR_ERR_TOO_LONG, #QR_ERR_AREA or #QR_ERR_PARM
 ///
 dcl-pr qrRender5250 int(10) extproc(*dclcase);
-  text     varchar(8000) const;
+  text     varchar(24000) ccsid(*utf8) const;
   ecc      char(1) const;
   boostEcc ind const;
   version  int(10) const;
@@ -241,7 +241,7 @@ end-pr;
 // @param sqlState  SQLSTATE, not changed
 ///
 dcl-pr qrRenderPNG_SQL extproc(*dclcase);
-  text      varchar(4000) const;
+  text      varchar(16000) ccsid(*utf8) const;
   ecc       char(1) const;
   scale     int(10) const;
   border    int(10) const;
@@ -274,7 +274,7 @@ end-pr;
 // @param sqlState  SQLSTATE, not changed
 ///
 dcl-pr qrRenderSVG_SQL extproc(*dclcase);
-  text      varchar(4000) const;
+  text      varchar(16000) ccsid(*utf8) const;
   ecc       char(1) const;
   scale     int(10) const;
   border    int(10) const;
